@@ -57,8 +57,9 @@ await Trel.flush();
 const navigationRef = createNavigationContainerRef();
 <NavigationContainer ref={navigationRef} onReady={() => Trel.navigation.reactNavigationIntegration(navigationRef)} />
 
-// Expo Router
-Trel.navigation.expoRouterIntegration(usePathname); // inside a component
+// Expo Router (root layout)
+const pathname = usePathname();
+useEffect(() => Trel.navigation.expoRouterIntegration(pathname), [pathname]);
 
 // Anything else
 Trel.navigation.onRouteChange("Settings");
