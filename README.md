@@ -99,4 +99,4 @@ Hermes: run `hermesc -emit-binary -output-source-map` on the bundle and upload t
 
 ## Publishing
 
-`pnpm release` at the repo root bumps and publishes this package alongside `@trel-to/sdk` and `@trel-to/workers`. The native halves are published separately (Maven Central for `to.trel:trel`, CocoaPods trunk / git tag for `Trel`); see `packages/sdk-android/README.md` and `packages/sdk-ios/README.md`.
+`pnpm release` at the repo root bumps and publishes this package alongside `@trel-to/sdk` and `@trel-to/cloudflare`, then refreshes the public mirror at `github.com/waytodev/trel-react-native` (`pnpm mirror:sdks react-native` does the mirror alone). The native halves are published separately (Maven Central for `to.trel:trel`, CocoaPods trunk for `Trel`); see `packages/sdk-android/README.md` and `packages/sdk-ios/README.md`.

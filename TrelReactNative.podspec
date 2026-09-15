@@ -10,7 +10,7 @@ Pod::Spec.new do |s|
   s.license      = package["license"]
   s.authors      = { "Trel" => "hello@trel.to" }
   s.platforms    = { :ios => "13.0" }
-  s.source       = { :git => "https://github.com/waytodev/trel.git", :tag => "rn-v#{s.version}" }
+  s.source       = { :git => "https://github.com/waytodev/trel-react-native.git", :tag => "v#{s.version}" }
   s.swift_version = "5.9"
 
   s.source_files = "ios/**/*.{h,m,mm,swift}"

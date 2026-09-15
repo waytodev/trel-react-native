@@ -5,11 +5,29 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/waytodev/trel.git",
-    "directory": "packages/sdk-react-native"
+    "url": "https://github.com/waytodev/trel-react-native.git"
   },
-  "keywords": ["trel", "observability", "react-native", "crash-reporting", "otlp", "logs", "expo"],
-  "files": ["dist", "android", "ios", "TrelReactNative.podspec", "react-native.config.js", "README.md"],
+  "homepage": "https://docs.trel.to/react-native",
+  "bugs": {
+    "url": "https://github.com/waytodev/trel-react-native/issues"
+  },
+  "keywords": [
+    "trel",
+    "observability",
+    "react-native",
+    "crash-reporting",
+    "otlp",
+    "logs",
+    "expo"
+  ],
+  "files": [
+    "dist",
+    "android",
+    "ios",
+    "TrelReactNative.podspec",
+    "react-native.config.js",
+    "README.md"
+  ],
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
