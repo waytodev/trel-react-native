@@ -56,12 +56,13 @@ export function span(input: {
   kind: number;
   traceId: string;
   spanId: string;
+  parentSpanId?: string;
   startMs: number;
   endMs: number;
   ok: boolean;
   attrs: Record<string, unknown>;
 }) {
-  return {
+  const record: Record<string, unknown> = {
     traceId: input.traceId,
     spanId: input.spanId,
     name: input.name.slice(0, 256),
@@ -71,6 +72,8 @@ export function span(input: {
     attributes: attributes(input.attrs),
     status: { code: input.ok ? 1 : 2 },
   };
+  if (input.parentSpanId) record.parentSpanId = input.parentSpanId;
+  return record;
 }
 
 export const SPAN_KIND_INTERNAL = 1;

@@ -35,8 +35,11 @@ Call `init` as early as possible (top of `index.js`, before `AppRegistry.registe
 | Unhandled promise rejections | Hermes `HermesInternal.enablePromiseRejectionTracker` or the `promise` package tracker |
 | Native crashes, ANR (Android), app hangs (iOS) | Trel Android / iOS SDKs; delivered on next launch |
 | Console logs | `console.debug/log/info/warn/error` become OTLP logs (`trel.source=console`) and `console` breadcrumbs |
-| Network | `XMLHttpRequest` (fetch is built on it) becomes HTTP CLIENT spans with `traceparent` plus `http` breadcrumbs |
+| Network | `XMLHttpRequest` and `fetch` (including `expo/fetch`) become HTTP CLIENT spans with `traceparent`, parented to the current screen |
 | Sessions | Started / errored / crashed per launch; drives crash-free rate on the Releases page |
+| Vitals | `app.start`, slow/frozen frames, JS stalls over 150ms, time to initial display |
+| Screenshot | On by default for unhandled JS and native crashes. `screenshot: { maskAllText: true }` blacks out text |
+| Replay / profile | Off until `replay.sampleRate` or `profilesSampleRate` is above 0 |
 
 ## API
 
@@ -47,7 +50,11 @@ Trel.log("info", "cart updated", { items: 3 });
 Trel.addBreadcrumb("Tapped Pay", "ui");
 Trel.setUser({ id: "u_123", email: "a@b.co" });
 Trel.setTag("tenant", "acme");
+Trel.setContext("cart", { items: 3 });
+Trel.pauseReplay();
 await Trel.flush();
+
+export default Trel.wrap(App);
 ```
 
 ### Navigation
@@ -65,7 +72,7 @@ useEffect(() => Trel.navigation.expoRouterIntegration(pathname), [pathname]);
 Trel.navigation.onRouteChange("Settings");
 ```
 
-Route changes record `navigation` breadcrumbs. Pass `screenSpans: true` to `init` to also emit `screen <Name>` spans.
+Route changes record `navigation` breadcrumbs and set the current screen. Screen spans are on unless `screenSpans: false`. Call `Trel.navigation.timeToFullDisplay()` when content is ready.
 
 ## Source maps
 
@@ -76,7 +83,15 @@ npx react-native bundle --platform android --dev false \
 npx @trel-to/cli sourcemaps upload --release 1.4.0+42 ./index.android.bundle.map
 ```
 
-Hermes: run `hermesc -emit-binary -output-source-map` on the bundle and upload the composed map. Frames reference `index.android.bundle` / `main.jsbundle`, which Trel resolves by basename. Native symbols (ProGuard mapping, dSYM) go through `npx @trel-to/cli symbols upload`; see the Android and iOS SDK READMEs.
+Wrap Metro with `withTrelDebugId` from `@trel-to/react-native/metro` so the bundle and map share a debug id. Hermes: `npx @trel-to/cli sourcemaps compose-hermes --js-map <metro.map> --hermes-map <hbc.map> --out <composed.map>`. Native symbols go through `npx @trel-to/cli symbols upload` (`--kind proguard`, `dsym`, or `ndk`).
+
+Bare iOS, in `AppDelegate` before the bridge starts:
+
+```objc
+[TrelBootstrap startWithApiKey:@"trel_sk_…" environment:@"production" release:nil];
+```
+
+Expo: add `["@trel-to/react-native", { "apiKey": "trel_sk_…" }]` to `plugins`. The plugin starts native before JS and adds an EAS compose hook.
 
 ## Options
 
@@ -87,7 +102,10 @@ Hermes: run `hermesc -emit-binary -output-source-map` on the bundle and upload t
 | `service` | app / bundle id | |
 | `console` | `true` | `{ minLevel, breadcrumbs }` or `false` |
 | `network` | `true` | `{ breadcrumbs, ignoreHosts }` or `false` |
-| `screenSpans` | `false` | spans per route change |
+| `screenSpans` | `true` | screen span parented to `app.start` |
+| `screenshot` | `true` | `{ maskAllText }` blacks out text |
+| `replay.sampleRate` | `0` | JPEG replay while foregrounded |
+| `profilesSampleRate` | `0` | Hermes sampling profile for the screen |
 | `enableAnr` | `true` | native ANR / app-hang detection |
 | `enableNativeNetwork` | `false` | native OkHttp / URLSession spans (JS already covers app traffic) |
 

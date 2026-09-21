@@ -1,6 +1,7 @@
 import type { Batcher } from "./batch";
+import { addBreadcrumb } from "./breadcrumbs";
 import { TrelNative } from "./native";
-import { SPAN_KIND_INTERNAL, span, spanId, traceId } from "./otlp";
+import { childSpan, endScreen, startScreen } from "./tracing";
 
 interface NavigationContainerRefLike {
   addListener: (event: "state", cb: () => void) => (() => void) | void;
@@ -14,11 +15,14 @@ interface NavigationContainerRefLike {
  */
 export class Navigation {
   private current: { name: string; start: number } | null = null;
+  private load: { name: string; start: number } | null = null;
 
   constructor(
     private readonly batcher: Batcher,
     private readonly options: { screenSpans: boolean; sessionId: () => string | undefined },
-  ) {}
+  ) {
+    void this.batcher;
+  }
 
   /** @internal */
   setScreenSpans(enabled: boolean): void {
@@ -31,30 +35,56 @@ export class Navigation {
     const now = Date.now();
     const from = this.current?.name;
     if (this.options.screenSpans && this.current) {
-      const attrs: Record<string, unknown> = { "screen.name": this.current.name };
-      const sid = this.options.sessionId();
-      if (sid) attrs["session.id"] = sid;
-      this.batcher.span(
-        span({
-          name: `screen ${this.current.name}`,
-          kind: SPAN_KIND_INTERNAL,
-          traceId: traceId(),
-          spanId: spanId(),
-          startMs: this.current.start,
-          endMs: now,
-          ok: true,
-          attrs,
-        }),
-      );
+      const started = this.current.start;
+      void TrelNative.frameStats().then((frames) => {
+        childSpan({
+          name: "ui.frames",
+          startMs: started,
+          endMs: Date.now(),
+          ok: frames.frozen === 0,
+          attrs: { "screen.name": from ?? name, "ui.frames.slow": frames.slow, "ui.frames.frozen": frames.frozen },
+        });
+      });
+      endScreen(now);
     }
+    if (this.options.screenSpans) startScreen(name, now);
     this.current = { name, start: now };
-    let data = "{}";
-    try {
-      data = JSON.stringify({ from, to: name, params: params ?? undefined });
-    } catch {
-      data = JSON.stringify({ from, to: name });
-    }
-    TrelNative.addBreadcrumb(from ? `${from} → ${name}` : name, "navigation", "info", data);
+    this.load = { name, start: now };
+    TrelNative.setScreen(name);
+    const paintAt = now;
+    const raf = (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => void }).requestAnimationFrame;
+    const afterPaint = () => {
+      if (this.current?.name !== name) return;
+      childSpan({
+        name: "ui.load",
+        startMs: paintAt,
+        endMs: Date.now(),
+        ok: true,
+        attrs: { "screen.name": name, "ui.load.phase": "initial" },
+      });
+    };
+    if (raf) raf(() => raf(afterPaint));
+    else setTimeout(afterPaint, 32);
+    const crumbData: Record<string, unknown> = { from, to: name };
+    if (params) crumbData.params = params;
+    addBreadcrumb({ message: from ? `${from} → ${name}` : name, category: "navigation", level: "info", data: crumbData });
+  }
+
+  /**
+   * Call when the screen's content is ready (list loaded, hero image painted).
+   * Emits a `ui.load` span with phase `full` from the route change until now.
+   */
+  timeToFullDisplay(): void {
+    const load = this.load;
+    if (!load) return;
+    this.load = null;
+    childSpan({
+      name: "ui.load",
+      startMs: load.start,
+      endMs: Date.now(),
+      ok: true,
+      attrs: { "screen.name": load.name, "ui.load.phase": "full" },
+    });
   }
 
   /**

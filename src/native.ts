@@ -15,6 +15,18 @@ export interface NativeInitOptions {
   enableAppHangs?: boolean;
   enableNativeNetwork?: boolean;
   debug?: boolean;
+  screenshot?: boolean;
+  maskAllText?: boolean;
+  replaySampleRate?: number;
+  replayMaskAllText?: boolean;
+}
+
+export interface NativeInfo {
+  release: string;
+  sessionId: string;
+  platform: string;
+  processStartMs?: number;
+  newArchitecture?: boolean;
 }
 
 export interface TrelNativeSpec {
@@ -31,8 +43,16 @@ export interface TrelNativeSpec {
   addBreadcrumb(message: string, category: string, level: string, dataJson: string): void;
   setUser(id: string | null, email: string | null, name: string | null): void;
   setTag(key: string, value: string | null): void;
+  setContext(name: string, json: string | null): void;
+  setScreen(name: string | null): void;
+  setRuntime(json: string): void;
+  captureScreenshot(mask: boolean, id: string): void;
+  enqueueFile(type: string, path: string, metaJson: string): void;
+  enqueueAttachment(type: string, bodyBase64: string, metaJson: string): void;
+  frameStats(): Promise<{ slow: number; frozen: number }>;
+  setReplayPaused(paused: boolean): void;
   flush(): Promise<boolean>;
-  getInfo(): Promise<{ release: string; sessionId: string; platform: string }>;
+  getInfo(): Promise<NativeInfo>;
 }
 
 const LINKING_ERROR =
@@ -53,6 +73,14 @@ function missing(): TrelNativeSpec {
     addBreadcrumb: warn,
     setUser: warn,
     setTag: warn,
+    setContext: warn,
+    setScreen: warn,
+    setRuntime: warn,
+    captureScreenshot: warn,
+    enqueueFile: warn,
+    enqueueAttachment: warn,
+    frameStats: async () => ({ slow: 0, frozen: 0 }),
+    setReplayPaused: warn,
     flush: async () => {
       warn();
       return false;

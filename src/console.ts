@@ -1,5 +1,5 @@
 import type { Batcher } from "./batch";
-import { TrelNative } from "./native";
+import { addBreadcrumb } from "./breadcrumbs";
 import { logRecord, type Level } from "./otlp";
 
 type ConsoleMethod = "debug" | "log" | "info" | "warn" | "error";
@@ -54,7 +54,7 @@ export function patchConsole(batcher: Batcher, options: { minLevel: Level; bread
         if (sid) attrs["session.id"] = sid;
         batcher.log(logRecord(Date.now(), level, body, attrs));
         if (options.breadcrumbs) {
-          TrelNative.addBreadcrumb(body.slice(0, 500), "console", BREADCRUMB_LEVEL[level], "{}");
+          addBreadcrumb({ message: body.slice(0, 500), category: "console", level: BREADCRUMB_LEVEL[level] as "debug" | "info" | "warning" | "error" });
         }
       } catch {
         // never break console
