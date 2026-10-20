@@ -13,6 +13,16 @@ cd ios && pod install
 
 Autolinking registers `TrelNative` on both platforms. The Android module depends on `to.trel:trel`; iOS depends on the `Trel` pod.
 
+Works with static libraries (the RN default), `USE_FRAMEWORKS=static` and `USE_FRAMEWORKS=dynamic`. On Xcode 27, which builds only iOS 15+, the `Trel` and `KSCrash` pods declare older targets; raise them in `post_install` after `react_native_post_install`:
+
+```ruby
+installer.pods_project.targets.each do |t|
+  t.build_configurations.each do |c|
+    c.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.1' if c.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f < 15.1
+  end
+end
+```
+
 ## Init
 
 ```ts
