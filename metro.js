@@ -40,17 +40,18 @@ async function defaultBundle(entryPoint, preModules, graph, options) {
 function stamp(output, debugId, options) {
   const prefix = `var __TREL_DEBUG_ID__=${JSON.stringify(debugId)};\n`;
   if (typeof output === "string") return prefix + output;
+  // The prefix adds one generated line, so shift the map by one empty line (`;`) or every
+  // frame would symbolicate one line off.
+  const shift = (m) => ({ ...m, debugId, mappings: typeof m.mappings === "string" ? `;${m.mappings}` : m.mappings });
   let map = output.map;
   if (typeof map === "string") {
     try {
-      const parsed = JSON.parse(map);
-      parsed.debugId = debugId;
-      map = JSON.stringify(parsed);
+      map = JSON.stringify(shift(JSON.parse(map)));
     } catch {
       /* keep the original map */
     }
   } else if (map && typeof map === "object") {
-    map = { ...map, debugId };
+    map = shift(map);
   }
   const out = options && (options.sourceMapUrl || options.out);
   if (typeof out === "string" && out.length > 0) {
