@@ -19,7 +19,7 @@ import { guard, isNativeAvailable, TrelNative } from "./native";
 import { Navigation } from "./navigation";
 import { patchNetwork } from "./network";
 import { logRecord, type Level } from "./otlp";
-import { beginTrace, bindTracing, childSpan, endAppStart } from "./tracing";
+import { activeContext, beginTrace, bindTracing, childSpan, closeForCrash, endAppStart } from "./tracing";
 import { TouchBoundary, withTouch } from "./touch";
 
 export type TrelLevel = "debug" | "info" | "warn" | "error" | "fatal";
@@ -148,6 +148,14 @@ function sendException(err: unknown, mechanism: "unhandled" | "handled", attribu
   if (causes.length) attrs["trel.exception.causes"] = causes;
   const debugId = (globalThis as unknown as { __TREL_DEBUG_ID__?: string }).__TREL_DEBUG_ID__;
   if (debugId) attrs["trel.debug_id"] = debugId;
+  // Link the event to the trace/screen it happened in. On a fatal error, close the screen span and
+  // push pending spans to native first: the JS batch would otherwise die with the process.
+  const link = fatal ? closeForCrash() : activeContext();
+  if (link) {
+    attrs["trel.trace_id"] = link.traceId;
+    attrs["trel.span_id"] = link.spanId;
+  }
+  if (fatal) batcher.flush();
   const event: TrelEvent = { ...described, mechanism, fatal, attributes: attrs };
   const finalEvent = applyBeforeSend(event);
   if (!finalEvent) return;
@@ -350,6 +358,11 @@ function sendMessage(message: string, level: TrelLevel, attributes?: Record<stri
       fatal: level === "fatal",
       attributes: { ...(attributes ?? {}) },
     };
+    const link = activeContext();
+    if (link) {
+      event.attributes["trel.trace_id"] = link.traceId;
+      event.attributes["trel.span_id"] = link.spanId;
+    }
     const finalEvent = applyBeforeSend(event);
     if (!finalEvent) return;
     TrelNative.captureException("Message", finalEvent.message, finalEvent.stack, "handled", serializeAttributes(finalEvent.attributes), level === "fatal");
@@ -364,7 +377,7 @@ export function log(level: TrelLevel, message: string, attributes?: Record<strin
   guard(() => {
     const attrs: Record<string, unknown> = { ...(attributes ?? {}) };
     if (sessionId) attrs["session.id"] = sessionId;
-    batcher.log(logRecord(Date.now(), LEVEL_MAP[level] ?? "INFO", String(message ?? ""), attrs));
+    batcher.log(logRecord(Date.now(), LEVEL_MAP[level] ?? "INFO", String(message ?? ""), attrs, activeContext()));
   });
 }
 

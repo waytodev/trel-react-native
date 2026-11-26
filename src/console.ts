@@ -1,6 +1,7 @@
 import type { Batcher } from "./batch";
 import { addBreadcrumb } from "./breadcrumbs";
 import { logRecord, type Level } from "./otlp";
+import { activeContext } from "./tracing";
 
 type ConsoleMethod = "debug" | "log" | "info" | "warn" | "error";
 const LEVELS: Record<ConsoleMethod, Level> = { debug: "DEBUG", log: "INFO", info: "INFO", warn: "WARN", error: "ERROR" };
@@ -52,7 +53,7 @@ export function patchConsole(batcher: Batcher, options: { minLevel: Level; bread
         attrs["trel.source"] = "console";
         const sid = options.sessionId();
         if (sid) attrs["session.id"] = sid;
-        batcher.log(logRecord(Date.now(), level, body, attrs));
+        batcher.log(logRecord(Date.now(), level, body, attrs, activeContext()));
         if (options.breadcrumbs) {
           addBreadcrumb({ message: body.slice(0, 500), category: "console", level: BREADCRUMB_LEVEL[level] as "debug" | "info" | "warning" | "error" });
         }

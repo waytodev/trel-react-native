@@ -41,14 +41,26 @@ function nanos(ms: number): string {
   return `${Math.round(ms)}000000`;
 }
 
-export function logRecord(timestampMs: number, level: Level, body: string, attrs: Record<string, unknown>) {
-  return {
+export function logRecord(
+  timestampMs: number,
+  level: Level,
+  body: string,
+  attrs: Record<string, unknown>,
+  link?: { traceId: string; spanId: string } | null,
+) {
+  const record: Record<string, unknown> = {
     timeUnixNano: nanos(timestampMs),
     severityNumber: SEVERITY[level],
     severityText: level,
     body: { stringValue: body.slice(0, MAX_STRING) },
     attributes: attributes(attrs),
   };
+  // Top-level OTLP trace context: links the log to the screen/app trace it happened in.
+  if (link?.traceId && link.spanId) {
+    record.traceId = link.traceId;
+    record.spanId = link.spanId;
+  }
+  return record;
 }
 
 export function span(input: {
