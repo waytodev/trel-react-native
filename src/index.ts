@@ -51,8 +51,12 @@ export interface TrelOptions {
   service?: string;
   /** Ingest base URL. */
   endpoint?: string;
-  /** Capture console.* as logs (billed as events). Default `true`; pass `{ minLevel }` to filter. */
-  console?: boolean | { minLevel?: TrelLevel; breadcrumbs?: boolean };
+  /**
+   * Capture console.* as logs (billed as events). Default `true`. `minLevel` sets the lowest level
+   * shipped as a log (lower levels still become free breadcrumbs); `ignore` drops messages that
+   * contain a string or match a RegExp (no log, no breadcrumb).
+   */
+  console?: boolean | { minLevel?: TrelLevel; breadcrumbs?: boolean; ignore?: Array<string | RegExp> };
   /** HTTP CLIENT spans + `http` breadcrumbs from XHR/fetch. Default `true`. */
   network?: boolean | { breadcrumbs?: boolean; ignoreHosts?: string[] };
   /** `screen <Name>` spans on route change. Default `true` so HTTP spans parent to the screen. */
@@ -249,6 +253,7 @@ function start(options: TrelOptions): void {
       patchConsole(batcher, {
         minLevel: LEVEL_MAP[c.minLevel ?? "debug"],
         breadcrumbs: c.breadcrumbs ?? true,
+        ignore: c.ignore ?? [],
         sessionId: () => sessionId,
       }),
     );

@@ -21,11 +21,29 @@ function format(arg: unknown): string {
   }
 }
 
+/** True when the formatted body matches any ignore pattern (substring or RegExp). */
+function ignored(body: string, patterns: ReadonlyArray<string | RegExp>): boolean {
+  for (const p of patterns) {
+    if (typeof p === "string" ? body.includes(p) : p.test(body)) return true;
+  }
+  return false;
+}
+
 /**
  * Patches console.* → OTLP log records (`trel.source=console`) batched through native, plus a
- * `console` breadcrumb. Same rule as the Node SDK: a trailing plain object becomes attributes.
+ * `console` breadcrumb. Breadcrumbs are free context and are recorded for every level; only records
+ * at or above `minLevel` (and not matching `ignore`) are shipped as billed logs. Same rule as the
+ * Node SDK: a trailing plain object becomes attributes.
  */
-export function patchConsole(batcher: Batcher, options: { minLevel: Level; breadcrumbs: boolean; sessionId: () => string | undefined }): () => void {
+export function patchConsole(
+  batcher: Batcher,
+  options: {
+    minLevel: Level;
+    breadcrumbs: boolean;
+    ignore?: ReadonlyArray<string | RegExp>;
+    sessionId: () => string | undefined;
+  },
+): () => void {
   const originals: Partial<Record<ConsoleMethod, (...args: unknown[]) => void>> = {};
   const order: Level[] = ["DEBUG", "INFO", "WARN", "ERROR", "FATAL"];
   const minIdx = order.indexOf(options.minLevel);
@@ -40,7 +58,6 @@ export function patchConsole(batcher: Batcher, options: { minLevel: Level; bread
       inside = true;
       try {
         const level = LEVELS[method];
-        if (order.indexOf(level) < minIdx) return;
         let attrs: Record<string, unknown> = {};
         let parts = args;
         const last = args[args.length - 1];
@@ -50,13 +67,15 @@ export function patchConsole(batcher: Batcher, options: { minLevel: Level; bread
         }
         const body = parts.map(format).join(" ").slice(0, 8000);
         if (!body) return;
+        if (options.ignore?.length && ignored(body, options.ignore)) return;
+        if (options.breadcrumbs) {
+          addBreadcrumb({ message: body.slice(0, 500), category: "console", level: BREADCRUMB_LEVEL[level] as "debug" | "info" | "warning" | "error" });
+        }
+        if (order.indexOf(level) < minIdx) return;
         attrs["trel.source"] = "console";
         const sid = options.sessionId();
         if (sid) attrs["session.id"] = sid;
         batcher.log(logRecord(Date.now(), level, body, attrs, activeContext()));
-        if (options.breadcrumbs) {
-          addBreadcrumb({ message: body.slice(0, 500), category: "console", level: BREADCRUMB_LEVEL[level] as "debug" | "info" | "warning" | "error" });
-        }
       } catch {
         // never break console
       } finally {
