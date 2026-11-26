@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import { View } from "react-native";
 import { addBreadcrumb } from "./breadcrumbs";
+import { guard } from "./native";
 import { childSpan } from "./tracing";
 
 interface TouchProps {
@@ -27,12 +28,13 @@ export function TouchBoundary(props: TouchProps): ReactNode {
     {
       style: { flex: 1 },
       onStartShouldSetResponder: () => true,
-      onResponderGrant: (event: { target?: unknown; nativeEvent?: { target?: unknown } }) => {
-        const name = displayName(event?.target ?? event?.nativeEvent?.target);
-        const now = Date.now();
-        addBreadcrumb({ message: name, category: "ui.touch", level: "info", data: { target: name } });
-        childSpan({ name: `ui.touch ${name}`, startMs: now, endMs: now + 16, ok: true, attrs: { "ui.target": name } });
-      },
+      onResponderGrant: (event: { target?: unknown; nativeEvent?: { target?: unknown } }) =>
+        guard(() => {
+          const name = displayName(event?.target ?? event?.nativeEvent?.target);
+          const now = Date.now();
+          addBreadcrumb({ message: name, category: "ui.touch", level: "info", data: { target: name } });
+          childSpan({ name: `ui.touch ${name}`, startMs: now, endMs: now + 16, ok: true, attrs: { "ui.target": name } });
+        }),
     },
     props.children,
   );

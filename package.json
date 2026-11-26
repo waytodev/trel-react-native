@@ -1,6 +1,6 @@
 {
   "name": "@trel-to/react-native",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Trel SDK for React Native - JS crashes, console logs, network spans, breadcrumbs and native crash reporting for trel.to",
   "license": "MIT",
   "repository": {

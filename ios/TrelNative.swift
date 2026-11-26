@@ -18,7 +18,9 @@ final class TrelNative: NSObject {
             running.configureCapture(screenshotOnError: screenshot, maskAllText: mask, replaySampleRate: replay)
             return
         }
-        guard let apiKey = options["apiKey"] as? String else { return }
+        guard let raw = options["apiKey"] as? String else { return }
+        let apiKey = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else { return }
         var o = TrelOptions(apiKey: apiKey, environment: options["environment"] as? String ?? "production")
         o.release = options["release"] as? String
         o.service = options["service"] as? String

@@ -1,6 +1,7 @@
 import type { Batcher } from "./batch";
 import { addBreadcrumb } from "./breadcrumbs";
 import { SPAN_KIND_CLIENT, span, spanId, traceId } from "./otlp";
+import { guard } from "./native";
 import { currentParent } from "./tracing";
 
 interface TrackedXhr extends XMLHttpRequest {
@@ -35,18 +36,21 @@ export function patchNetwork(batcher: Batcher, options: { breadcrumbs: boolean; 
   const ignore = new Set(["ingest.trel.to", ...options.ignoreHosts]);
 
   proto.open = function (this: TrackedXhr, method: string, url: string | URL, ...rest: unknown[]) {
-    const u = String(url);
-    const host = hostOf(u);
-    if (host && !ignore.has(host) && !host.endsWith(".trel.to")) {
-      const parent = currentParent();
-      this.__trel = {
-        method: method.toUpperCase(),
-        url: stripQuery(u),
-        start: 0,
-        traceId: parent?.traceId ?? traceId(),
-        spanId: spanId(),
-      };
-    }
+    guard(() => {
+      this.__trel = undefined;
+      const u = String(url);
+      const host = hostOf(u);
+      if (host && !ignore.has(host) && !host.endsWith(".trel.to")) {
+        const parent = currentParent();
+        this.__trel = {
+          method: String(method ?? "GET").toUpperCase(),
+          url: stripQuery(u),
+          start: 0,
+          traceId: parent?.traceId ?? traceId(),
+          spanId: spanId(),
+        };
+      }
+    });
     return (originalOpen as unknown as (...a: unknown[]) => void).apply(this, [method, url, ...rest]);
   } as typeof proto.open;
 
@@ -59,7 +63,7 @@ export function patchNetwork(batcher: Batcher, options: { breadcrumbs: boolean; 
       } catch {
         // header already sent or disallowed
       }
-      this.addEventListener("loadend", () => {
+      this.addEventListener("loadend", () => guard(() => {
         const end = Date.now();
         const status = this.status || 0;
         const failed = status === 0;
@@ -96,7 +100,7 @@ export function patchNetwork(batcher: Batcher, options: { breadcrumbs: boolean; 
             data: { method: t.method, url: t.url, status, duration_ms: end - t.start },
           });
         }
-      });
+      }));
     }
     return originalSend.call(this, body);
   };
@@ -129,26 +133,44 @@ function patchFetch(
   if (src.includes("XMLHttpRequest") || src.includes("xhr")) return () => {};
 
   g.fetch = async (input, init) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
-    const method = (init?.method ?? (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")).toUpperCase();
-    const host = hostOf(url);
-    if (!host || ignore.has(host) || host.endsWith(".trel.to")) return original(input, init);
-    const parent = currentParent();
-    const tid = parent?.traceId ?? traceId();
-    const sid = spanId();
-    const headers = new Headers(init?.headers ?? (typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined));
-    headers.set("traceparent", `00-${tid}-${sid}-01`);
+    let url = "";
+    let method = "GET";
+    let host = "";
+    let tid = "";
+    let sid = "";
+    let parent: ReturnType<typeof currentParent> = null;
+    let nextInit: RequestInit | undefined = init;
+    try {
+      url = typeof input === "string" ? input : typeof URL !== "undefined" && input instanceof URL ? input.toString() : String((input as Request)?.url ?? "");
+      const isRequest = typeof Request !== "undefined" && input instanceof Request;
+      method = String(init?.method ?? (isRequest ? (input as Request).method : "GET")).toUpperCase();
+      host = hostOf(url);
+      if (host && !ignore.has(host) && !host.endsWith(".trel.to")) {
+        parent = currentParent();
+        tid = parent?.traceId ?? traceId();
+        sid = spanId();
+        const headers = new Headers(init?.headers ?? (isRequest ? (input as Request).headers : undefined));
+        headers.set("traceparent", `00-${tid}-${sid}-01`);
+        nextInit = { ...init, headers };
+      }
+    } catch {
+      // unusual input (bad header, exotic Request): send it untouched and untraced
+      tid = "";
+      nextInit = init;
+    }
+    if (!tid) return original(input, init);
     const start = Date.now();
     let status = 0;
     let failed = false;
     try {
-      const res = await original(input, { ...init, headers });
+      const res = await original(input, nextInit);
       status = res.status;
       return res;
     } catch (err) {
       failed = true;
       throw err;
     } finally {
+      guard(() => {
       const end = Date.now();
       const clean = stripQuery(url);
       const attrs: Record<string, unknown> = {
@@ -182,6 +204,7 @@ function patchFetch(
           data: { method, url: clean, status, duration_ms: end - start },
         });
       }
+      });
     }
   };
 

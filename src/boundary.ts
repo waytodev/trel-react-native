@@ -20,10 +20,14 @@ export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
-    captureException(error, {
-      ...(this.props.attributes ?? {}),
-      "trel.component_stack": info.componentStack ?? "",
-    });
+    try {
+      captureException(error, {
+        ...(this.props.attributes ?? {}),
+        "trel.component_stack": info?.componentStack ?? "",
+      });
+    } catch {
+      // reporting must not break the fallback render
+    }
   }
 
   render(): ReactNode {

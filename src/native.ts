@@ -92,6 +92,67 @@ function missing(): TrelNativeSpec {
   };
 }
 
+const str = (v: unknown, fallback = ""): string => (v == null ? fallback : typeof v === "string" ? v : String(v));
+const strOrNull = (v: unknown): string | null => (v == null ? null : typeof v === "string" ? v : String(v));
+
+/**
+ * Wraps the raw module so a bad argument or a native exception can never escape into app code.
+ * Android `@ReactMethod`s take non-null `String`s and RN throws on `undefined`/wrong types, so every
+ * argument is coerced here; promise methods resolve a safe default instead of rejecting.
+ */
+function safe(raw: TrelNativeSpec): TrelNativeSpec {
+  const call = (fn: () => void) => {
+    try {
+      fn();
+    } catch (err) {
+      try {
+        console.warn("[trel] native call failed", err);
+      } catch {
+        // console unavailable
+      }
+    }
+  };
+  const ask = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try {
+      const out = await fn();
+      return out ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  return {
+    init: (o) => call(() => raw.init(o)),
+    enqueue: (kind, json) => call(() => raw.enqueue(kind, str(json, "[]"))),
+    captureException: (type, message, stacktrace, mechanism, attributesJson, fatal) =>
+      call(() =>
+        raw.captureException(str(type, "Error"), str(message), str(stacktrace), str(mechanism, "handled"), str(attributesJson, "{}"), !!fatal),
+      ),
+    addBreadcrumb: (message, category, level, dataJson) =>
+      call(() => raw.addBreadcrumb(str(message), str(category, "default"), str(level, "info"), str(dataJson, "{}"))),
+    setUser: (id, email, name) => call(() => raw.setUser(strOrNull(id), strOrNull(email), strOrNull(name))),
+    setTag: (key, value) => call(() => raw.setTag(str(key), strOrNull(value))),
+    setContext: (name, json) => call(() => raw.setContext(str(name), strOrNull(json))),
+    setScreen: (name) => call(() => raw.setScreen(strOrNull(name))),
+    setRuntime: (json) => call(() => raw.setRuntime(str(json, "{}"))),
+    captureScreenshot: (mask, id) => call(() => raw.captureScreenshot(!!mask, str(id))),
+    enqueueFile: (type, path, metaJson) => call(() => raw.enqueueFile(str(type), str(path), str(metaJson, "{}"))),
+    enqueueAttachment: (type, body, metaJson) => call(() => raw.enqueueAttachment(str(type), str(body), str(metaJson, "{}"))),
+    frameStats: () => ask(() => raw.frameStats(), { slow: 0, frozen: 0 }),
+    setReplayPaused: (paused) => call(() => raw.setReplayPaused(!!paused)),
+    flush: () => ask(() => raw.flush(), false),
+    getInfo: () => ask(() => raw.getInfo(), { release: "", sessionId: "", platform: Platform.OS }),
+  };
+}
+
 const mod = (NativeModules as Record<string, TrelNativeSpec | undefined>).TrelNative;
-export const TrelNative: TrelNativeSpec = mod ?? missing();
+export const TrelNative: TrelNativeSpec = mod ? safe(mod) : missing();
 export const isNativeAvailable = !!mod;
+
+/** Runs SDK work invoked from timers, listeners and frame callbacks; never lets it throw into the app. */
+export function guard(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // telemetry must never break the host app
+  }
+}

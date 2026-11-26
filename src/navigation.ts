@@ -1,6 +1,6 @@
 import type { Batcher } from "./batch";
 import { addBreadcrumb } from "./breadcrumbs";
-import { TrelNative } from "./native";
+import { guard, TrelNative } from "./native";
 import { childSpan, endScreen, startScreen } from "./tracing";
 
 interface NavigationContainerRefLike {
@@ -31,12 +31,16 @@ export class Navigation {
 
   /** Call with the new route/screen name whenever it changes (any navigation library). */
   onRouteChange(name: string, params?: Record<string, unknown>): void {
-    if (!name || name === this.current?.name) return;
+    guard(() => this.routeChanged(name, params));
+  }
+
+  private routeChanged(name: string, params?: Record<string, unknown>): void {
+    if (!name || typeof name !== "string" || name === this.current?.name) return;
     const now = Date.now();
     const from = this.current?.name;
     if (this.options.screenSpans && this.current) {
       const started = this.current.start;
-      void TrelNative.frameStats().then((frames) => {
+      void TrelNative.frameStats().then((frames) => guard(() => {
         childSpan({
           name: "ui.frames",
           startMs: started,
@@ -44,7 +48,7 @@ export class Navigation {
           ok: frames.frozen === 0,
           attrs: { "screen.name": from ?? name, "ui.frames.slow": frames.slow, "ui.frames.frozen": frames.frozen },
         });
-      });
+      }));
       endScreen(now);
     }
     if (this.options.screenSpans) startScreen(name, now);
@@ -53,7 +57,7 @@ export class Navigation {
     TrelNative.setScreen(name);
     const paintAt = now;
     const raf = (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => void }).requestAnimationFrame;
-    const afterPaint = () => {
+    const afterPaint = () => guard(() => {
       if (this.current?.name !== name) return;
       childSpan({
         name: "ui.load",
@@ -62,7 +66,7 @@ export class Navigation {
         ok: true,
         attrs: { "screen.name": name, "ui.load.phase": "initial" },
       });
-    };
+    });
     if (raf) raf(() => raf(afterPaint));
     else setTimeout(afterPaint, 32);
     const crumbData: Record<string, unknown> = { from, to: name };
@@ -75,6 +79,10 @@ export class Navigation {
    * Emits a `ui.load` span with phase `full` from the route change until now.
    */
   timeToFullDisplay(): void {
+    guard(() => this.fullDisplay());
+  }
+
+  private fullDisplay(): void {
     const load = this.load;
     if (!load) return;
     this.load = null;
@@ -107,7 +115,12 @@ export class Navigation {
       }
     };
     record();
-    const unsubscribe = ref.addListener("state", record);
+    let unsubscribe: (() => void) | void = undefined;
+    try {
+      unsubscribe = ref.addListener("state", record);
+    } catch {
+      // not a navigation container ref
+    }
     return () => {
       if (typeof unsubscribe === "function") unsubscribe();
     };

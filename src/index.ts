@@ -15,7 +15,7 @@ import { ErrorBoundary, withErrorBoundary } from "./boundary";
 import { installCapture } from "./capture";
 import { patchConsole } from "./console";
 import { describeCauses, describeError, installGlobalErrorHandler, installRejectionTracking, serializeAttributes } from "./errors";
-import { isNativeAvailable, TrelNative } from "./native";
+import { guard, isNativeAvailable, TrelNative } from "./native";
 import { Navigation } from "./navigation";
 import { patchNetwork } from "./network";
 import { logRecord, type Level } from "./otlp";
@@ -111,7 +111,7 @@ function applyBeforeSend(event: TrelEvent): TrelEvent | null {
 
 function recordBreadcrumb(crumb: Crumb): void {
   let next: Breadcrumb | null = {
-    message: crumb.message,
+    message: String(crumb?.message ?? ""),
     category: crumb.category ?? "default",
     level: crumb.level ?? "info",
     data: crumb.data,
@@ -162,11 +162,35 @@ function sendException(err: unknown, mechanism: "unhandled" | "handled", attribu
   );
 }
 
+/**
+ * Starts the SDK. Never throws: a missing key or any setup failure leaves Trel off (all calls are
+ * no-ops) instead of crashing the app at launch.
+ */
 export function init(options: TrelOptions): void {
   if (started) return;
-  if (!options?.apiKey) throw new Error("@trel-to/react-native: apiKey is required");
+  const apiKey = typeof options?.apiKey === "string" ? options.apiKey.trim() : "";
+  if (!apiKey) {
+    try {
+      console.warn("@trel-to/react-native: apiKey is missing; Trel is disabled");
+    } catch {
+      // ignore
+    }
+    return;
+  }
   started = true;
-  optionsRef = options;
+  optionsRef = { ...options, apiKey };
+  try {
+    start(optionsRef);
+  } catch (err) {
+    try {
+      console.warn("@trel-to/react-native: init failed; Trel is disabled", err);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function start(options: TrelOptions): void {
   installCapture((err, attributes) => captureException(err, attributes));
   installBreadcrumbs(recordBreadcrumb);
   bindTracing(batcher, () => sessionId);
@@ -192,20 +216,16 @@ export function init(options: TrelOptions): void {
   profileOn = (options.profilesSampleRate ?? 0) > 0 && Math.random() < (options.profilesSampleRate ?? 0);
 
   if (isNativeAvailable) {
-    TrelNative.getInfo()
-      .then((info) => {
+    void TrelNative.getInfo().then((info) =>
+      guard(() => {
         sessionId = info.sessionId || undefined;
         release = info.release || undefined;
         beginTrace(info.processStartMs || Date.now());
         endAppStart();
         publishRuntime(!!info.newArchitecture);
         if (profileOn) startProfile();
-      })
-      .catch(() => {
-        beginTrace(Date.now());
-        endAppStart();
-        publishRuntime(false);
-      });
+      }),
+    );
   } else {
     beginTrace(Date.now());
     endAppStart();
@@ -265,7 +285,7 @@ function publishRuntime(newArchitecture: boolean): void {
 
 function installStalls(): void {
   let expected = Date.now() + 100;
-  const timer = setInterval(() => {
+  const timer = setInterval(() => guard(() => {
     const now = Date.now();
     const lag = now - expected;
     if (lag > 150) {
@@ -278,7 +298,7 @@ function installStalls(): void {
       });
     }
     expected = now + 100;
-  }, 100);
+  }), 100);
   unpatchers.push(() => clearInterval(timer));
 }
 
@@ -310,12 +330,16 @@ async function stopProfile(trace: string | undefined): Promise<void> {
 /** Reports a handled error. */
 export function captureException(error: unknown, attributes?: Record<string, unknown>): void {
   if (!started) return;
-  sendException(error, "handled", attributes, false);
+  guard(() => sendException(error, "handled", attributes, false));
 }
 
 /** Reports a message. `error`/`fatal` become issues; lower levels become log records. */
 export function captureMessage(message: string, level: TrelLevel = "info", attributes?: Record<string, unknown>): void {
   if (!started) return;
+  guard(() => sendMessage(String(message ?? ""), level, attributes));
+}
+
+function sendMessage(message: string, level: TrelLevel, attributes?: Record<string, unknown>): void {
   if (level === "error" || level === "fatal") {
     const stack = new Error(message).stack ?? `Message: ${message}`;
     const event: TrelEvent = {
@@ -337,15 +361,19 @@ export function captureMessage(message: string, level: TrelLevel = "info", attri
 /** Ships a log record (billed as an event). Use `addBreadcrumb` for free context instead. */
 export function log(level: TrelLevel, message: string, attributes?: Record<string, unknown>): void {
   if (!started) return;
-  const attrs: Record<string, unknown> = { ...(attributes ?? {}) };
-  if (sessionId) attrs["session.id"] = sessionId;
-  batcher.log(logRecord(Date.now(), LEVEL_MAP[level], message, attrs));
+  guard(() => {
+    const attrs: Record<string, unknown> = { ...(attributes ?? {}) };
+    if (sessionId) attrs["session.id"] = sessionId;
+    batcher.log(logRecord(Date.now(), LEVEL_MAP[level] ?? "INFO", String(message ?? ""), attrs));
+  });
 }
 
 export function addBreadcrumb(breadcrumb: Breadcrumb | string, category = "default", data?: Record<string, unknown>): void {
   if (!started) return;
-  const b = typeof breadcrumb === "string" ? { message: breadcrumb, category, data } : breadcrumb;
-  recordBreadcrumb(b);
+  guard(() => {
+    const b = typeof breadcrumb === "string" ? { message: breadcrumb, category, data } : breadcrumb;
+    if (b) recordBreadcrumb(b);
+  });
 }
 
 /** Identifies the current user; drives "users affected". Pass `null` to clear. */
@@ -363,7 +391,7 @@ export function setTag(key: string, value: string | null): void {
 /** Structured context attached as `trel.context.<name>`. Pass `null` to clear. */
 export function setContext(name: string, value: Record<string, unknown> | null): void {
   if (!started) return;
-  TrelNative.setContext(name, value ? JSON.stringify(value) : null);
+  TrelNative.setContext(name, value ? serializeAttributes(value) : null);
 }
 
 /** Pauses session replay (payment screens). No-op when replay is off. */
@@ -379,9 +407,13 @@ export function resumeReplay(): void {
 /** Pushes JS batches to native and asks native to send now. */
 export async function flush(): Promise<boolean> {
   if (!started) return false;
-  if (profileOn) await stopProfile(sessionId);
-  batcher.flush();
-  return TrelNative.flush();
+  try {
+    if (profileOn) await stopProfile(sessionId);
+    batcher.flush();
+    return await TrelNative.flush();
+  } catch {
+    return false;
+  }
 }
 
 /** Current native session id (per app launch), once known. */

@@ -30,9 +30,14 @@ export interface DescribedError {
 /** `{ type, message, stack }` from anything that was thrown. Stack stays in Hermes/V8 format. */
 export function describeError(err: unknown): DescribedError {
   if (err instanceof Error) {
-    const type = err.name && err.name !== "Error" ? err.name : (err.constructor?.name || "Error");
-    const stack = typeof err.stack === "string" && err.stack ? err.stack : `${type}: ${err.message}`;
-    return { type, message: err.message || type, stack };
+    try {
+      const type = String((err.name && err.name !== "Error" ? err.name : err.constructor?.name) || "Error");
+      const message = typeof err.message === "string" ? err.message : String(err.message ?? "");
+      const stack = typeof err.stack === "string" && err.stack ? err.stack : `${type}: ${message}`;
+      return { type, message: message || type, stack };
+    } catch {
+      return { type: "Error", message: "Unreadable error", stack: "Error: Unreadable error" };
+    }
   }
   if (typeof err === "string") return { type: "Error", message: err, stack: `Error: ${err}` };
   let message: string;
@@ -96,7 +101,11 @@ export function installRejectionTracking(onCapture: (err: unknown) => void, grac
       id,
       setTimeout(() => {
         pendingRejections.delete(id);
-        onCapture(error);
+        try {
+          onCapture(error);
+        } catch {
+          // never surface SDK failures as app errors
+        }
       }, graceMs),
     );
   };

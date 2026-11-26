@@ -1,11 +1,13 @@
 package to.trel.reactnative
 
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.ReadableType
 import org.json.JSONObject
 import to.trel.Breadcrumb
 import to.trel.Trel
@@ -15,33 +17,46 @@ import to.trel.TrelOptions
 /**
  * Bridge between `@trel-to/react-native` and the Android SDK. JS builds OTLP records and events;
  * this module hands them to the native queue so JS errors and native crashes share one session.
+ *
+ * Every method takes nullable arguments and catches everything: an exception here runs on the
+ * native-modules thread, where it is fatal to the host app.
  */
 class TrelNativeModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
 
     override fun getName(): String = NAME
 
+    private inline fun safe(method: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            Log.w(TAG, "$method failed", t)
+        }
+    }
+
     @ReactMethod
-    fun init(options: ReadableMap) {
-        val screenshot = if (options.hasKey("screenshot")) options.getBoolean("screenshot") else true
-        val mask = if (options.hasKey("maskAllText")) options.getBoolean("maskAllText") else false
-        val replay = if (options.hasKey("replaySampleRate")) options.getDouble("replaySampleRate") else 0.0
+    fun init(options: ReadableMap?) = safe("init") {
+        if (options == null) return@safe
+        val screenshot = options.bool("screenshot", true)
+        val mask = options.bool("maskAllText", false)
+        val replay = options.double("replaySampleRate", 0.0)
         if (Trel.isStarted) {
             Trel.configureCapture(screenshot, mask, replay)
-            return
+            return@safe
         }
-        val apiKey = options.getString("apiKey") ?: return
+        val apiKey = options.string("apiKey")?.trim()
+        if (apiKey.isNullOrEmpty()) return@safe
         val trelOptions = TrelOptions(
             apiKey = apiKey,
-            environment = options.getString("environment") ?: "production",
-            release = options.getString("release"),
-            service = options.getString("service"),
-            endpoint = options.getString("endpoint") ?: "https://ingest.trel.to",
-            enableAnr = if (options.hasKey("enableAnr")) options.getBoolean("enableAnr") else true,
-            enableNetworkBreadcrumbs = if (options.hasKey("enableNativeNetwork")) options.getBoolean("enableNativeNetwork") else false,
-            debug = if (options.hasKey("debug")) options.getBoolean("debug") else false,
-            screenshotOnError = if (options.hasKey("screenshot")) options.getBoolean("screenshot") else true,
-            maskAllText = if (options.hasKey("maskAllText")) options.getBoolean("maskAllText") else false,
-            replaySampleRate = if (options.hasKey("replaySampleRate")) options.getDouble("replaySampleRate") else 0.0,
+            environment = options.string("environment") ?: "production",
+            release = options.string("release"),
+            service = options.string("service"),
+            endpoint = options.string("endpoint") ?: "https://ingest.trel.to",
+            enableAnr = options.bool("enableAnr", true),
+            enableNetworkBreadcrumbs = options.bool("enableNativeNetwork", false),
+            debug = options.bool("debug", false),
+            screenshotOnError = screenshot,
+            maskAllText = mask,
+            replaySampleRate = replay,
             platform = "react-native",
             sdkName = "trel-react-native",
         )
@@ -49,28 +64,29 @@ class TrelNativeModule(reactContext: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun enqueue(kind: String, recordsJson: String) {
-        Trel.enqueueRecords(kind, recordsJson)
+    fun enqueue(kind: String?, recordsJson: String?) = safe("enqueue") {
+        Trel.enqueueRecords(kind ?: "logs", recordsJson ?: return@safe)
     }
 
     @ReactMethod
-    fun captureException(type: String, message: String, stacktrace: String, mechanism: String, attributesJson: String, fatal: Boolean) {
-        Trel.captureRuntimeException(
-            type = type,
-            message = message,
-            stacktrace = stacktrace,
-            mechanism = mechanism,
-            attributes = parseMap(attributesJson),
-            fatal = fatal,
-        )
-    }
+    fun captureException(type: String?, message: String?, stacktrace: String?, mechanism: String?, attributesJson: String?, fatal: Boolean) =
+        safe("captureException") {
+            Trel.captureRuntimeException(
+                type = type ?: "Error",
+                message = message ?: "",
+                stacktrace = stacktrace ?: "",
+                mechanism = mechanism ?: "handled",
+                attributes = parseMap(attributesJson),
+                fatal = fatal,
+            )
+        }
 
     @ReactMethod
-    fun addBreadcrumb(message: String, category: String, level: String, dataJson: String) {
+    fun addBreadcrumb(message: String?, category: String?, level: String?, dataJson: String?) = safe("addBreadcrumb") {
         Trel.addBreadcrumb(
             Breadcrumb(
-                message = message,
-                category = category,
+                message = message ?: "",
+                category = category ?: "default",
                 level = when (level) {
                     "debug" -> TrelLevel.DEBUG
                     "warning", "warn" -> TrelLevel.WARN
@@ -83,80 +99,109 @@ class TrelNativeModule(reactContext: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
-    fun setUser(id: String?, email: String?, name: String?) {
+    fun setUser(id: String?, email: String?, name: String?) = safe("setUser") {
         Trel.setUser(id, email, name)
     }
 
     @ReactMethod
-    fun setTag(key: String, value: String?) {
-        Trel.setTag(key, value)
+    fun setTag(key: String?, value: String?) = safe("setTag") {
+        Trel.setTag(key ?: return@safe, value)
     }
 
     @ReactMethod
-    fun setContext(name: String, json: String?) {
-        Trel.setContext(name, json)
+    fun setContext(name: String?, json: String?) = safe("setContext") {
+        Trel.setContext(name ?: return@safe, json)
     }
 
     @ReactMethod
-    fun setScreen(name: String?) {
+    fun setScreen(name: String?) = safe("setScreen") {
         Trel.setScreen(name)
     }
 
     @ReactMethod
-    fun setRuntime(json: String) {
-        Trel.setRuntime(json)
+    fun setRuntime(json: String?) = safe("setRuntime") {
+        Trel.setRuntime(json ?: return@safe)
     }
 
     @ReactMethod
-    fun captureScreenshot(mask: Boolean, id: String) {
+    fun captureScreenshot(mask: Boolean, id: String?) = safe("captureScreenshot") {
         Trel.captureScreenshot(mask, id)
     }
 
     @ReactMethod
-    fun enqueueAttachment(type: String, bodyBase64: String, metaJson: String) {
-        val bytes = runCatching { android.util.Base64.decode(bodyBase64, android.util.Base64.DEFAULT) }.getOrNull() ?: return
+    fun enqueueAttachment(type: String?, bodyBase64: String?, metaJson: String?) = safe("enqueueAttachment") {
+        val bytes = android.util.Base64.decode(bodyBase64 ?: return@safe, android.util.Base64.DEFAULT)
         val meta = parseMap(metaJson)
-        Trel.enqueueAttachment(type, bytes, meta?.get("eventId") as? String, meta?.get("traceId") as? String, false)
+        Trel.enqueueAttachment(type ?: "attachment", bytes, meta?.get("eventId") as? String, meta?.get("traceId") as? String, false)
     }
 
     @ReactMethod
-    fun enqueueFile(type: String, path: String, metaJson: String) {
+    fun enqueueFile(type: String?, path: String?, metaJson: String?) = safe("enqueueFile") {
         val meta = parseMap(metaJson)
-        Trel.enqueueFile(type, path, meta?.get("eventId") as? String, meta?.get("traceId") as? String)
+        Trel.enqueueFile(type ?: "attachment", path ?: return@safe, meta?.get("eventId") as? String, meta?.get("traceId") as? String)
     }
 
     @ReactMethod
     fun frameStats(promise: Promise) {
-        val (slow, frozen) = Trel.consumeFrameStats()
-        val map = Arguments.createMap()
-        map.putInt("slow", slow)
-        map.putInt("frozen", frozen)
-        promise.resolve(map)
+        try {
+            val (slow, frozen) = Trel.consumeFrameStats()
+            val map = Arguments.createMap()
+            map.putInt("slow", slow)
+            map.putInt("frozen", frozen)
+            promise.resolve(map)
+        } catch (t: Throwable) {
+            resolveQuietly(promise, null)
+        }
     }
 
     @ReactMethod
-    fun setReplayPaused(paused: Boolean) {
+    fun setReplayPaused(paused: Boolean) = safe("setReplayPaused") {
         Trel.setReplayPaused(paused)
     }
 
     @ReactMethod
     fun flush(promise: Promise) {
-        Thread {
-            Trel.flush(3_000)
-            promise.resolve(true)
-        }.start()
+        try {
+            Thread({
+                val ok = runCatching { Trel.flush(3_000) }.isSuccess
+                resolveQuietly(promise, ok)
+            }, "trel-flush").start()
+        } catch (t: Throwable) {
+            resolveQuietly(promise, false)
+        }
     }
 
     @ReactMethod
     fun getInfo(promise: Promise) {
-        val map = Arguments.createMap()
-        map.putString("release", Trel.release ?: "")
-        map.putString("sessionId", Trel.sessionId ?: "")
-        map.putString("platform", "android")
-        map.putDouble("processStartMs", (System.currentTimeMillis() - Trel.uptimeMs()).toDouble())
-        map.putBoolean("newArchitecture", isNewArchitecture())
-        promise.resolve(map)
+        try {
+            val map = Arguments.createMap()
+            map.putString("release", Trel.release ?: "")
+            map.putString("sessionId", Trel.sessionId ?: "")
+            map.putString("platform", "android")
+            map.putDouble("processStartMs", (System.currentTimeMillis() - Trel.uptimeMs()).toDouble())
+            map.putBoolean("newArchitecture", isNewArchitecture())
+            promise.resolve(map)
+        } catch (t: Throwable) {
+            resolveQuietly(promise, null)
+        }
     }
+
+    private fun resolveQuietly(promise: Promise, value: Any?) {
+        try {
+            promise.resolve(value)
+        } catch (_: Throwable) {
+            // promise already settled or bridge torn down
+        }
+    }
+
+    private fun ReadableMap.string(key: String): String? =
+        if (hasKey(key) && getType(key) == ReadableType.String) getString(key) else null
+
+    private fun ReadableMap.bool(key: String, fallback: Boolean): Boolean =
+        if (hasKey(key) && getType(key) == ReadableType.Boolean) getBoolean(key) else fallback
+
+    private fun ReadableMap.double(key: String, fallback: Double): Double =
+        if (hasKey(key) && getType(key) == ReadableType.Number) getDouble(key) else fallback
 
     private fun parseMap(json: String?): Map<String, Any?>? {
         if (json.isNullOrBlank() || json == "{}") return null
@@ -178,5 +223,6 @@ class TrelNativeModule(reactContext: ReactApplicationContext) : ReactContextBase
 
     companion object {
         const val NAME = "TrelNative"
+        private const val TAG = "Trel"
     }
 }
